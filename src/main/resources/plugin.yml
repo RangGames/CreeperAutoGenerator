@@ -1,0 +1,43 @@
+name: ${project.name}
+version: '${project.version}'
+main: wiki.creeper.plotfarm.PlotFarmPlugin
+api-version: '1.21'
+commands:
+  pf:
+    description: Plot Farm control command
+    usage: /pf
+    permission: pf.user.create
+    aliases: [plotfarm]
+permissions:
+  pf.user.create:
+    description: Allows creating plot cores.
+    default: true
+  pf.user.rescan:
+    description: Allows running /pf rescan.
+    default: true
+  pf.user.list:
+    description: Allows listing plots.
+    default: true
+  pf.user.info:
+    description: Allows querying plot info.
+    default: true
+  pf.user.enter:
+    description: Allows entering the instanced plot farm.
+    default: true
+  pf.user.remove:
+    description: Allows removing plots.
+    default: op
+  pf.user.upgrade:
+    description: Allows upgrading plot radius or efficiency.
+    default: true
+  pf.admin.*:
+    description: Admin level access to plot farm features.
+    default: op
+    children:
+      pf.user.create: true
+      pf.user.rescan: true
+      pf.user.list: true
+      pf.user.info: true
+      pf.user.enter: true
+      pf.user.remove: true
+      pf.user.upgrade: true

@@ -1,0 +1,158 @@
+server:
+  id: "sky-1"
+
+mysql:
+  host: "127.0.0.1"
+  port: 3306
+  database: "plotfarm"
+  username: "root"
+  password: "password"
+  use_ssl: false
+  max_pool_size: 10
+
+redis:
+  enabled: false
+  host: "127.0.0.1"
+  port: 6379
+  username: null
+  password: null
+  database: 0
+  ssl: false
+  timeout: 2000
+
+plots:
+  base_interval_minutes: 5
+  offline_cap_hours: 24
+  rescan_cooldown_minutes: 30
+  min_spacing_blocks: 8
+  alpha: 0.92
+  auto_rescan_per_tick: 2
+  per_island_limit_by_rank:
+    default: 2
+    vip: 3
+    mvp: 4
+
+farm_world:
+  name: "plotfarm_world"
+  platform_y: 64
+  spacing: 128
+  padding: 4
+  use_fence: true
+  floor_material: "GRASS_BLOCK"
+  wall_material: "WHITE_CONCRETE"
+  ceiling_material: "WHITE_CONCRETE"
+  interior_height: 10
+
+radius_tiers:
+  - { tier: 1, radius: 6, cost: 5000 }
+  - { tier: 2, radius: 8, cost: 15000 }
+  - { tier: 3, radius: 10, cost: 45000 }
+  - { tier: 4, radius: 12, cost: 120000 }
+
+efficiency_tiers:
+  - { tier: 0, mult: 1.00, cost: 0 }
+  - { tier: 1, mult: 1.10, cost: 20000 }
+  - { tier: 2, mult: 1.20, cost: 60000 }
+
+caps_per_hour:
+  default: 50000
+  NETHER_WART: 30000
+  CACTUS: 40000
+
+crops:
+  WHEAT:
+    base_per_tile_per_hour: 8
+    rules:
+      require_farmland: true
+      require_water_within: 4
+      min_light: 9
+    mult:
+      hydration_no: 0.60
+      light_7_8: 0.85
+      light_below_7: 0.60
+  SUGAR_CANE:
+    base_per_tile_per_hour: 10
+    rules:
+      require_water_adjacent: true
+      min_air_above: 2
+    mult:
+      extra_height_air_bonus: 0.05
+      extra_height_max: 2
+      biome_bonus:
+        RIVER: 1.08
+        SWAMP: 1.06
+  CACTUS:
+    base_per_tile_per_hour: 9
+    rules:
+      require_sand: true
+      no_solid_neighbors: true
+      min_air_above: 2
+    mult:
+      biome_bonus:
+        DESERT: 1.10
+  NETHER_WART:
+    base_per_tile_per_hour: 7
+    rules:
+      require_soul_sand: true
+      min_air_above: 1
+  POTATO:
+    base_per_tile_per_hour: 8
+    rules:
+      require_farmland: true
+      require_water_within: 4
+      min_light: 9
+    mult:
+      hydration_no: 0.60
+      light_7_8: 0.85
+      light_below_7: 0.60
+  CARROT:
+    base_per_tile_per_hour: 8
+    rules:
+      require_farmland: true
+      require_water_within: 4
+      min_light: 9
+    mult:
+      hydration_no: 0.60
+      light_7_8: 0.85
+      light_below_7: 0.60
+  BEETROOT:
+    base_per_tile_per_hour: 7
+    rules:
+      require_farmland: true
+      require_water_within: 4
+      min_light: 9
+    mult:
+      hydration_no: 0.60
+      light_7_8: 0.85
+      light_below_7: 0.60
+  MELON:
+    base_per_tile_per_hour: 6
+    rules:
+      require_farmland: true
+      require_water_within: 4
+      min_light: 9
+    mult:
+      hydration_no: 0.60
+      light_7_8: 0.85
+      light_below_7: 0.60
+  PUMPKIN:
+    base_per_tile_per_hour: 6
+    rules:
+      require_farmland: true
+      require_water_within: 4
+      min_light: 9
+    mult:
+      hydration_no: 0.60
+      light_7_8: 0.85
+      light_below_7: 0.60
+  COCOA:
+    base_per_tile_per_hour: 9
+    rules:
+      min_air_above: 1
+    mult:
+      biome_bonus:
+        JUNGLE: 1.05
+  BAMBOO:
+    base_per_tile_per_hour: 10
+    rules:
+      min_air_above: 2
