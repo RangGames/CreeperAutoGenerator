@@ -14,7 +14,6 @@ import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import org.jetbrains.annotations.NotNull;
 
 import wiki.creeper.plotfarm.crop.CropType;
 import wiki.creeper.plotfarm.model.PlotRecord;
@@ -296,7 +295,6 @@ public final class MySqlPlotDao implements PlotDao {
         statement.setTimestamp(24, Timestamp.from(plot.createdAt()));
     }
 
-    @NotNull
     private PlotRecord mapPlot(ResultSet rs) throws SQLException {
         UUID plotId = UuidUtil.fromBytes(rs.getBytes("plot_id"));
         UUID islandId = UuidUtil.fromBytes(rs.getBytes("island_id"));

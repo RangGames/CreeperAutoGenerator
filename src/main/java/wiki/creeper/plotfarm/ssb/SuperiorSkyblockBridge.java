@@ -9,6 +9,7 @@ import org.bukkit.entity.Player;
 
 import com.bgsoftware.superiorskyblock.api.SuperiorSkyblockAPI;
 import com.bgsoftware.superiorskyblock.api.island.Island;
+import com.bgsoftware.superiorskyblock.api.island.PlayerRole;
 import com.bgsoftware.superiorskyblock.api.wrappers.SuperiorPlayer;
 
 public final class SuperiorSkyblockBridge {
@@ -61,5 +62,25 @@ public final class SuperiorSkyblockBridge {
             return Optional.empty();
         }
         return Optional.ofNullable(island.getUniqueId());
+    }
+
+    public static Optional<String> getIslandRankKey(Island island) {
+        if (island == null) {
+            return Optional.empty();
+        }
+        try {
+            SuperiorPlayer owner = island.getOwner();
+            if (owner != null) {
+                PlayerRole role = owner.getPlayerRole();
+                if (role != null) {
+                    String name = role.getName();
+                    if (name != null && !name.isEmpty()) {
+                        return Optional.of(name);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return Optional.empty();
     }
 }

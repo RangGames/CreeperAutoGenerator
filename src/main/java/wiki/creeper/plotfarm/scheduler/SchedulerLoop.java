@@ -1,6 +1,7 @@
 package wiki.creeper.plotfarm.scheduler;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 import org.bukkit.Bukkit;
@@ -36,7 +37,7 @@ public final class SchedulerLoop {
                 plotService.processDuePlots(now, serverId);
                 plotService.processEnvironmentQueue();
             } catch (Exception exception) {
-                logger.warning("Plot payout loop failed: " + exception.getMessage());
+                logger.log(Level.SEVERE, "Plot payout loop failed", exception);
             }
         }, 20L, 20L);
     }

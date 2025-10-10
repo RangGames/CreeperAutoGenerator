@@ -175,7 +175,23 @@ public final class PlotFarmConfiguration {
 
     private static FarmWorldSettings parseFarmWorld(ConfigurationSection section) {
         if (section == null) {
-            return new FarmWorldSettings("plotfarm_world", 64, 128, 4, true, "GRASS_BLOCK", "WHITE_CONCRETE", "WHITE_CONCRETE", 6);
+            return new FarmWorldSettings(
+                    "plotfarm_world",
+                    64,
+                    128,
+                    4,
+                    true,
+                    "GRASS_BLOCK",
+                    "WHITE_CONCRETE",
+                    "WHITE_CONCRETE",
+                    10,
+                    FarmLayoutMode.LEGACY,
+                    "schematics/plotfarm.schem",
+                    0,
+                    -1,
+                    0,
+                    64
+            );
         }
         String worldName = section.getString("name", "plotfarm_world");
         int platformY = section.getInt("platform_y", 64);
@@ -186,7 +202,35 @@ public final class PlotFarmConfiguration {
         String wallMaterial = section.getString("wall_material", "WHITE_CONCRETE");
         String ceilingMaterial = section.getString("ceiling_material", wallMaterial);
         int interiorHeight = Math.max(3, section.getInt("interior_height", 10));
-        return new FarmWorldSettings(worldName, platformY, spacing, padding, useFence, floorMaterial, wallMaterial, ceilingMaterial, interiorHeight);
+        FarmLayoutMode layoutMode = FarmLayoutMode.fromString(section.getString("layout_mode", "legacy"));
+        String schematicFile = section.getString("schematic_file", "schematics/plotfarm.schem");
+        ConfigurationSection offsetSection = section.getConfigurationSection("schematic_offset");
+        int offsetX = 0;
+        int offsetY = -1;
+        int offsetZ = 0;
+        if (offsetSection != null) {
+            offsetX = offsetSection.getInt("x", offsetX);
+            offsetY = offsetSection.getInt("y", offsetY);
+            offsetZ = offsetSection.getInt("z", offsetZ);
+        }
+        int gridWidth = Math.max(8, section.getInt("grid_width", 64));
+        return new FarmWorldSettings(
+                worldName,
+                platformY,
+                spacing,
+                padding,
+                useFence,
+                floorMaterial,
+                wallMaterial,
+                ceilingMaterial,
+                interiorHeight,
+                layoutMode,
+                schematicFile,
+                offsetX,
+                offsetY,
+                offsetZ,
+                gridWidth
+        );
     }
 
     private static List<RadiusTier> parseRadiusTiers(List<Map<?, ?>> rawList) {
@@ -326,6 +370,26 @@ public final class PlotFarmConfiguration {
     ) {
     }
 
+    public enum FarmLayoutMode {
+        LEGACY,
+        SCHEMATIC;
+
+        public static FarmLayoutMode fromString(String value) {
+            if (value == null) {
+                return LEGACY;
+            }
+            try {
+                return FarmLayoutMode.valueOf(value.trim().toUpperCase(Locale.ROOT));
+            } catch (IllegalArgumentException ignored) {
+                return LEGACY;
+            }
+        }
+
+        public boolean useSchematic() {
+            return this == SCHEMATIC;
+        }
+    }
+
     public record FarmWorldSettings(
             String worldName,
             int platformY,
@@ -335,8 +399,17 @@ public final class PlotFarmConfiguration {
             String floorMaterial,
             String wallMaterial,
             String ceilingMaterial,
-            int interiorHeight
+            int interiorHeight,
+            FarmLayoutMode layoutMode,
+            String schematicFile,
+            int schematicOffsetX,
+            int schematicOffsetY,
+            int schematicOffsetZ,
+            int gridWidth
     ) {
+        public boolean useSchematic() {
+            return layoutMode.useSchematic();
+        }
     }
 
     public static final class CropRules {

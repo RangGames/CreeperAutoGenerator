@@ -32,6 +32,14 @@ public final class DatabaseManager implements Closeable {
         config.addDataSourceProperty("useServerPrepStmts", "true");
         config.addDataSourceProperty("characterEncoding", "utf8");
         config.addDataSourceProperty("serverTimezone", ZoneOffset.UTC.getId());
+        config.setMaxLifetime(settings.maxLifetimeMillis());
+        config.setIdleTimeout(settings.idleTimeoutMillis());
+        config.setConnectionTimeout(settings.connectionTimeoutMillis());
+        config.setValidationTimeout(settings.validationTimeoutMillis());
+        long keepaliveTime = settings.keepaliveTimeMillis();
+        if (keepaliveTime > 0L) {
+            config.setKeepaliveTime(keepaliveTime);
+        }
         this.dataSource = new HikariDataSource(config);
     }
 

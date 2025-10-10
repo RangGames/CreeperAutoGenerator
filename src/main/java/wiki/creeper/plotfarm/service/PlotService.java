@@ -2,8 +2,11 @@ package wiki.creeper.plotfarm.service;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Queue;
@@ -11,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
@@ -75,6 +79,11 @@ public final class PlotService implements PlotManager {
     private final RedisPlotCache plotCache;
     private final PlotWorldManager worldManager;
 
+    private final Map<UUID, PlotRecord> activeFarmPlots = new ConcurrentHashMap<>();
+    private final Map<UUID, Set<UUID>> plotsByIsland = new ConcurrentHashMap<>();
+    private final AtomicBoolean activeCacheLoaded = new AtomicBoolean(false);
+    private final AtomicBoolean areaResumeScheduled = new AtomicBoolean(false);
+
     private final Map<UUID, Long> rescanCooldowns = new HashMap<>();
     private final Queue<UUID> automaticRescanQueue = new ConcurrentLinkedQueue<>();
     private final Set<UUID> automaticRescanSet = ConcurrentHashMap.newKeySet();
@@ -108,6 +117,38 @@ public final class PlotService implements PlotManager {
         this.messages = messages;
         this.economy = economy;
         this.plotCache = plotCache;
+        loadActivePlots();
+    }
+
+    public void loadActivePlots() {
+        List<PlotRecord> toResume = Collections.emptyList();
+        if (activeCacheLoaded.get()) {
+            if (areaResumeScheduled.compareAndSet(false, true)) {
+                toResume = new ArrayList<>(activeFarmPlots.values());
+            }
+        } else {
+            synchronized (activeFarmPlots) {
+                if (!activeCacheLoaded.get()) {
+                    activeFarmPlots.clear();
+                    plotsByIsland.clear();
+                    List<PlotRecord> all = plotDao.findAll();
+                    for (PlotRecord record : all) {
+                        if (record.active()) {
+                            cachePlot(record);
+                        }
+                    }
+                    activeCacheLoaded.set(true);
+                    if (areaResumeScheduled.compareAndSet(false, true)) {
+                        toResume = new ArrayList<>(activeFarmPlots.values());
+                    }
+                } else if (areaResumeScheduled.compareAndSet(false, true)) {
+                    toResume = new ArrayList<>(activeFarmPlots.values());
+                }
+            }
+        }
+        if (!toResume.isEmpty()) {
+            worldManager.resumeActivePlots(toResume);
+        }
     }
 
     public PlotRecord createPlot(UUID plotId, Island island, UUID ownerUuid, CropType cropType, Location center, int radius, double efficiencyMultiplier, int tier) {
@@ -127,7 +168,7 @@ public final class PlotService implements PlotManager {
         if (world == null) {
             throw new PlotCreationException(messages.get("invalid_world"));
         }
-        validateSpacing(island.getUniqueId(), center, plotId);
+        validateSpacing(island.getUniqueId(), center, radius, plotId);
         CropConfiguration cropConfiguration = configuration.cropOrThrow(cropType);
         PlotWorldManager.FarmLocation farmLocation = worldManager.computeLocation(plotId, radius);
         Location farmCenter = new Location(worldManager.farmWorld(), farmLocation.x(), farmLocation.y(), farmLocation.z());
@@ -155,11 +196,23 @@ public final class PlotService implements PlotManager {
                 .active(true)
                 .createdAt(Instant.ofEpochMilli(clock.currentTimeMillis()))
                 .build();
-        plotDao.save(record);
-        recordSnapshot(record, scan, ownerUuid);
-        plotCache.put(record);
-        worldManager.prepareArea(record);
-        return record;
+        try {
+            plotDao.save(record);
+            worldManager.releaseReservation(plotId);
+            recordSnapshot(record, scan, ownerUuid);
+            plotCache.put(record);
+            cachePlot(record);
+            worldManager.prepareArea(record);
+            return record;
+        } catch (PlotCreationException exception) {
+            rollbackPlotCreation(record);
+            throw exception;
+        } catch (Exception exception) {
+            rollbackPlotCreation(record);
+            logger.log(Level.WARNING, "Failed to finalize plot creation for " + plotId, exception);
+            String message = exception.getMessage() != null ? exception.getMessage() : messages.get("invalid_world");
+            throw new PlotCreationException(message);
+        }
     }
 
     public void removePlot(PlotRecord plot, boolean dropCore) {
@@ -173,6 +226,7 @@ public final class PlotService implements PlotManager {
         plotDao.setActive(plot.plotId(), false);
         plotDao.delete(plot.plotId());
         plotCache.invalidate(plot.plotId());
+        removeCachedPlot(plot);
         worldManager.cleanupArea(plot);
         World world = Bukkit.getWorld(plot.world());
         if (world == null) {
@@ -194,18 +248,44 @@ public final class PlotService implements PlotManager {
     }
 
     public Optional<PlotRecord> getPlot(UUID plotId) {
+        loadActivePlots();
+        PlotRecord activeRecord = activeFarmPlots.get(plotId);
+        if (activeRecord != null) {
+            return Optional.of(activeRecord);
+        }
         Optional<PlotRecord> cached = plotCache.get(plotId);
         if (cached.isPresent()) {
+            PlotRecord record = cached.get();
+            if (record.active()) {
+                cachePlot(record);
+            } else {
+                removeCachedPlot(record);
+            }
             return cached;
         }
         Optional<PlotRecord> record = plotDao.findById(plotId);
-        record.ifPresent(plotCache::put);
+        record.ifPresent(found -> {
+            plotCache.put(found);
+            if (found.active()) {
+                cachePlot(found);
+            } else {
+                removeCachedPlot(found);
+            }
+        });
         return record;
     }
 
     public List<PlotRecord> listPlots(UUID islandId) {
+        loadActivePlots();
         List<PlotRecord> plots = plotDao.findByIsland(islandId);
-        plots.forEach(plotCache::put);
+        plots.forEach(plot -> {
+            plotCache.put(plot);
+            if (plot.active()) {
+                cachePlot(plot);
+            } else {
+                removeCachedPlot(plot);
+            }
+        });
         return plots;
     }
 
@@ -263,6 +343,9 @@ public final class PlotService implements PlotManager {
             return;
         }
         for (PlotRecord plot : due) {
+            if (plot.active()) {
+                cachePlot(plot);
+            }
             Optional<RedisLockToken> lock = lockManager.tryAcquire("pf:lock:plot:" + plot.plotId(), Duration.ofSeconds(30));
             if (lock.isEmpty()) {
                 continue;
@@ -325,6 +408,7 @@ public final class PlotService implements PlotManager {
             plotCache.invalidate(record.plotId());
             rescanCooldowns.remove(record.plotId());
             automaticRescanSet.remove(record.plotId());
+            removeCachedPlot(record);
         });
     }
 
@@ -334,7 +418,14 @@ public final class PlotService implements PlotManager {
         }
         ensureIslandProfile(island);
         List<PlotRecord> plots = plotDao.findByIsland(island.getUniqueId());
-        plots.forEach(plotCache::put);
+        plots.forEach(plot -> {
+            plotCache.put(plot);
+            if (plot.active()) {
+                cachePlot(plot);
+            } else {
+                removeCachedPlot(plot);
+            }
+        });
     }
 
     public void teleportToFarm(org.bukkit.entity.Player player, PlotRecord plot) {
@@ -345,6 +436,7 @@ public final class PlotService implements PlotManager {
         plotDao.updateFarmLocation(plot.plotId(), location.worldName(), location.x(), location.y(), location.z());
         PlotRecord updated = plot.withFarmLocation(location.worldName(), location.x(), location.y(), location.z());
         plotCache.put(updated);
+        cachePlot(updated);
         Location fromLocation = player.getLocation().clone();
         farmReturnPoints.put(player.getUniqueId(), fromLocation);
         worldManager.teleportToFarm(player, updated);
@@ -401,11 +493,11 @@ public final class PlotService implements PlotManager {
         if (!location.getWorld().getName().equalsIgnoreCase(configuration.farmWorld().worldName())) {
             return Optional.empty();
         }
-        List<PlotRecord> plots = plotDao.findAll();
+        loadActivePlots();
         int blockX = location.getBlockX();
         int blockY = location.getBlockY();
         int blockZ = location.getBlockZ();
-        for (PlotRecord plot : plots) {
+        for (PlotRecord plot : activeFarmPlots.values()) {
             if (!plot.active()) {
                 continue;
             }
@@ -449,11 +541,28 @@ public final class PlotService implements PlotManager {
         if (island == null) {
             return;
         }
-        List<PlotRecord> plots = plotDao.findByIsland(island.getUniqueId());
+        loadActivePlots();
+        Set<UUID> plotIds = plotsByIsland.get(island.getUniqueId());
+        if (plotIds == null || plotIds.isEmpty()) {
+            List<PlotRecord> plots = plotDao.findByIsland(island.getUniqueId());
+            for (PlotRecord plot : plots) {
+                plotCache.put(plot);
+                if (plot.active()) {
+                    cachePlot(plot);
+                } else {
+                    removeCachedPlot(plot);
+                }
+            }
+            plotIds = plotsByIsland.get(island.getUniqueId());
+            if (plotIds == null || plotIds.isEmpty()) {
+                return;
+            }
+        }
         int blockX = location.getBlockX();
         int blockZ = location.getBlockZ();
-        for (PlotRecord plot : plots) {
-            if (!plot.active()) {
+        for (UUID plotId : plotIds) {
+            PlotRecord plot = activeFarmPlots.get(plotId);
+            if (plot == null || !plot.active()) {
                 continue;
             }
             if (!plot.world().equals(world.getName())) {
@@ -478,6 +587,7 @@ public final class PlotService implements PlotManager {
         if (world == null) {
             plotDao.setActive(plot.plotId(), false);
             plotCache.invalidate(plot.plotId());
+            removeCachedPlot(plot);
             return;
         }
         Location core = new Location(world, plot.x(), plot.y(), plot.z());
@@ -485,12 +595,14 @@ public final class PlotService implements PlotManager {
         if (!matchesPlotTile(block.getState(), plot.plotId())) {
             plotDao.setActive(plot.plotId(), false);
             plotCache.invalidate(plot.plotId());
+            removeCachedPlot(plot);
             return;
         }
         Island island = SuperiorSkyblockBridge.getIslandAt(core);
         if (island == null) {
             plotDao.setActive(plot.plotId(), false);
             plotCache.invalidate(plot.plotId());
+            removeCachedPlot(plot);
             return;
         }
         PlotSettings settings = configuration.plots();
@@ -524,6 +636,7 @@ public final class PlotService implements PlotManager {
         plotDao.updateAfterPayout(plot.plotId(), remainder, nextAt);
         PlotRecord scheduled = plot.withScheduling(remainder, nextAt);
         plotCache.put(scheduled);
+        cachePlot(scheduled);
         if (delivered > 0) {
             PlotFarmAPI.firePlotPayout(snapshotOf(scheduled), delivered, remainder, periodStart);
         }
@@ -585,7 +698,7 @@ public final class PlotService implements PlotManager {
                 .orElse(configuration.plots().limitForRank(resolveRankKey(island), 1));
     }
 
-    private void validateSpacing(UUID islandId, Location center, UUID newPlotId) {
+    private void validateSpacing(UUID islandId, Location center, int radius, UUID newPlotId) {
         int spacing = configuration.plots().minSpacingBlocks();
         if (spacing <= 0) {
             return;
@@ -599,7 +712,8 @@ public final class PlotService implements PlotManager {
             double dx = center.getBlockX() - existing.x();
             double dz = center.getBlockZ() - existing.z();
             double distanceSquared = dx * dx + dz * dz;
-            if (distanceSquared < spacing * spacing) {
+            double minDistance = existing.radius() + spacing + radius;
+            if (distanceSquared < minDistance * minDistance) {
                 throw new PlotCreationException(messages.format("spacing_violation", "spacing", String.valueOf(spacing)));
             }
         }
@@ -616,6 +730,7 @@ public final class PlotService implements PlotManager {
         plotDao.updateCapacity(updated);
         plotDao.updateFarmLocation(updated.plotId(), updated.farmWorld(), updated.farmX(), updated.farmY(), updated.farmZ());
         plotCache.put(updated);
+        cachePlot(updated);
         recordSnapshot(updated, result, actor);
         PlotFarmAPI.firePlotRescan(snapshotOf(updated), actor, result);
         return result;
@@ -727,6 +842,41 @@ public final class PlotService implements PlotManager {
                 "interval", String.valueOf(plot.intervalMinutes())));
     }
 
+    private void rollbackPlotCreation(PlotRecord record) {
+        try {
+            plotDao.delete(record.plotId());
+        } catch (Exception exception) {
+            logger.log(Level.WARNING, "Failed to rollback plot " + record.plotId(), exception);
+        }
+        plotCache.invalidate(record.plotId());
+        removeCachedPlot(record);
+        worldManager.releaseReservation(record.plotId());
+        try {
+            worldManager.cleanupArea(record);
+        } catch (Exception exception) {
+            logger.log(Level.FINE, "Failed to cleanup farm area after rollback for plot " + record.plotId(), exception);
+        }
+    }
+
+    private void cachePlot(PlotRecord record) {
+        if (record == null || !record.active()) {
+            return;
+        }
+        activeFarmPlots.put(record.plotId(), record);
+        plotsByIsland.computeIfAbsent(record.islandId(), key -> ConcurrentHashMap.newKeySet()).add(record.plotId());
+    }
+
+    private void removeCachedPlot(PlotRecord record) {
+        if (record == null) {
+            return;
+        }
+        activeFarmPlots.remove(record.plotId());
+        plotsByIsland.computeIfPresent(record.islandId(), (key, set) -> {
+            set.remove(record.plotId());
+            return set.isEmpty() ? null : set;
+        });
+    }
+
     public Location getFarmCenter(PlotRecord plot) {
         return worldManager.getFarmLocation(plot);
     }
@@ -773,6 +923,8 @@ public final class PlotService implements PlotManager {
     }
 
     private String resolveRankKey(Island island) {
-        return "default";
+        return SuperiorSkyblockBridge.getIslandRankKey(island)
+                .map(name -> name.toLowerCase(Locale.ROOT))
+                .orElse("default");
     }
 }

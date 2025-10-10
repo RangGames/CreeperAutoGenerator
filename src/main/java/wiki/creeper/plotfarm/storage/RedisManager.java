@@ -1,21 +1,24 @@
 package wiki.creeper.plotfarm.storage;
 
 import java.io.Closeable;
+import java.time.Duration;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import redis.clients.jedis.DefaultJedisClientConfig;
-import redis.clients.jedis.HostAndPort;
-import redis.clients.jedis.Jedis;
-import redis.clients.jedis.exceptions.JedisException;
+import io.lettuce.core.RedisClient;
+import io.lettuce.core.RedisException;
+import io.lettuce.core.RedisURI;
+import io.lettuce.core.api.StatefulRedisConnection;
 
 import wiki.creeper.plotfarm.config.RedisSettings;
 
 public final class RedisManager implements Closeable {
+
     private final Logger logger;
     private final RedisSettings settings;
+    private RedisClient client;
     private boolean enabled;
 
     public RedisManager(RedisSettings settings, Logger logger) {
@@ -28,12 +31,29 @@ public final class RedisManager implements Closeable {
             logger.info("Redis disabled in configuration; continuing without cache/locking.");
             return;
         }
-        try (Jedis jedis = createClient()) {
-            jedis.ping();
+        RedisURI.Builder uriBuilder = RedisURI.builder()
+                .withHost(settings.host())
+                .withPort(settings.port())
+                .withDatabase(settings.database())
+                .withTimeout(Duration.ofMillis(settings.timeout()));
+        if (settings.ssl()) {
+            uriBuilder.withSsl(true);
+        }
+        if (settings.username() != null && !settings.username().isEmpty()) {
+            char[] password = settings.password() != null ? settings.password().toCharArray() : new char[0];
+            uriBuilder.withAuthentication(settings.username(), password);
+        } else if (settings.password() != null && !settings.password().isEmpty()) {
+            uriBuilder.withPassword(settings.password().toCharArray());
+        }
+        RedisURI redisURI = uriBuilder.build();
+        client = RedisClient.create(redisURI);
+        try (StatefulRedisConnection<String, String> connection = client.connect()) {
+            connection.sync().ping();
             enabled = true;
-        } catch (JedisException ex) {
-            logger.log(Level.SEVERE, "Failed to connect to Redis", ex);
-            throw new IllegalStateException("Redis connection failed", ex);
+        } catch (RedisException exception) {
+            logger.log(Level.SEVERE, "Failed to connect to Redis", exception);
+            shutdownClient();
+            throw new IllegalStateException("Redis connection failed", exception);
         }
     }
 
@@ -41,37 +61,33 @@ public final class RedisManager implements Closeable {
         return enabled;
     }
 
-    public Optional<Jedis> borrow() {
-        if (!enabled) {
+    public Optional<StatefulRedisConnection<String, String>> borrow() {
+        if (!enabled || client == null) {
             return Optional.empty();
         }
         try {
-            return Optional.of(createClient());
+            return Optional.of(client.connect());
         } catch (Exception exception) {
             logger.log(Level.FINEST, "Failed to open redis connection", exception);
             return Optional.empty();
         }
     }
 
-    private Jedis createClient() {
-        DefaultJedisClientConfig.Builder builder = DefaultJedisClientConfig.builder()
-                .connectionTimeoutMillis(settings.timeout())
-                .socketTimeoutMillis(settings.timeout())
-                .database(settings.database())
-                .ssl(settings.ssl());
-        if (settings.username() != null && !settings.username().isEmpty()) {
-            builder.user(settings.username());
+    private void shutdownClient() {
+        if (client != null) {
+            try {
+                client.shutdown();
+            } catch (Exception exception) {
+                logger.log(Level.FINEST, "Failed to shutdown redis client gracefully", exception);
+            } finally {
+                client = null;
+            }
         }
-        if (settings.password() != null && !settings.password().isEmpty()) {
-            builder.password(settings.password());
-        }
-        DefaultJedisClientConfig config = builder.build();
-        return new Jedis(new HostAndPort(settings.host(), settings.port()), config);
     }
 
     @Override
     public void close() {
-        // Nothing to close; connections are per-borrow.
         enabled = false;
+        shutdownClient();
     }
 }

@@ -9,6 +9,11 @@ mysql:
   password: "password"
   use_ssl: false
   max_pool_size: 10
+  max_lifetime_seconds: 55
+  keepalive_time_seconds: 30
+  idle_timeout_seconds: 40
+  connection_timeout_millis: 10000
+  validation_timeout_millis: 5000
 
 redis:
   enabled: false
@@ -42,6 +47,13 @@ farm_world:
   wall_material: "WHITE_CONCRETE"
   ceiling_material: "WHITE_CONCRETE"
   interior_height: 10
+  layout_mode: "legacy" # legacy=기본 블록 빌더, schematic=WorldEdit 플러그인 필요
+  schematic_file: "schematics/plotfarm.schem" # 플러그인 데이터 폴더 기준 경로
+  schematic_offset:
+    x: 0
+    y: -1
+    z: 0
+  grid_width: 64
 
 radius_tiers:
   - { tier: 1, radius: 6, cost: 5000 }

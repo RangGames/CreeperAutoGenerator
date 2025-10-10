@@ -2,6 +2,7 @@ name: ${project.name}
 version: '${project.version}'
 main: wiki.creeper.plotfarm.PlotFarmPlugin
 api-version: '1.21'
+softdepend: [WorldEdit, FastAsyncWorldEdit]
 commands:
   pf:
     description: Plot Farm control command

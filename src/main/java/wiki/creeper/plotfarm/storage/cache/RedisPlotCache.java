@@ -6,7 +6,8 @@ import java.util.UUID;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
-import redis.clients.jedis.Jedis;
+import io.lettuce.core.api.StatefulRedisConnection;
+import io.lettuce.core.api.sync.RedisCommands;
 
 import wiki.creeper.plotfarm.crop.CropType;
 import wiki.creeper.plotfarm.model.PlotRecord;
@@ -28,12 +29,13 @@ public final class RedisPlotCache {
         if (!redisManager.isEnabled()) {
             return Optional.empty();
         }
-        Optional<Jedis> optional = redisManager.borrow();
+        Optional<StatefulRedisConnection<String, String>> optional = redisManager.borrow();
         if (optional.isEmpty()) {
             return Optional.empty();
         }
-        try (Jedis jedis = optional.get()) {
-            String value = jedis.get(key(plotId));
+        try (StatefulRedisConnection<String, String> connection = optional.get()) {
+            RedisCommands<String, String> commands = connection.sync();
+            String value = commands.get(key(plotId));
             if (value == null || value.isEmpty()) {
                 return Optional.empty();
             }
@@ -48,12 +50,13 @@ public final class RedisPlotCache {
         if (!redisManager.isEnabled()) {
             return;
         }
-        Optional<Jedis> optional = redisManager.borrow();
+        Optional<StatefulRedisConnection<String, String>> optional = redisManager.borrow();
         if (optional.isEmpty()) {
             return;
         }
-        try (Jedis jedis = optional.get()) {
-            jedis.setex(key(record.plotId()), ttlSeconds, serialize(record));
+        try (StatefulRedisConnection<String, String> connection = optional.get()) {
+            RedisCommands<String, String> commands = connection.sync();
+            commands.setex(key(record.plotId()), ttlSeconds, serialize(record));
         } catch (Exception exception) {
             logger.log(Level.FINEST, "Failed to write plot cache", exception);
         }
@@ -63,12 +66,13 @@ public final class RedisPlotCache {
         if (!redisManager.isEnabled()) {
             return;
         }
-        Optional<Jedis> optional = redisManager.borrow();
+        Optional<StatefulRedisConnection<String, String>> optional = redisManager.borrow();
         if (optional.isEmpty()) {
             return;
         }
-        try (Jedis jedis = optional.get()) {
-            jedis.del(key(plotId));
+        try (StatefulRedisConnection<String, String> connection = optional.get()) {
+            RedisCommands<String, String> commands = connection.sync();
+            commands.del(key(plotId));
         } catch (Exception exception) {
             logger.log(Level.FINEST, "Failed to invalidate plot cache", exception);
         }
@@ -175,3 +179,4 @@ public final class RedisPlotCache {
                 .build();
     }
 }
+
